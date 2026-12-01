@@ -92,6 +92,7 @@ body{
 .save-indicator.saving::before{background:var(--amber);box-shadow:0 0 0 3px var(--amber-dim);}
 .save-indicator.offline{color:var(--red);}
 .save-indicator.offline::before{background:var(--red);box-shadow:0 0 0 3px var(--red-dim);}
+.pin-input{-webkit-text-security:disc;text-security:disc;}
 .login-error{color:var(--red);font-size:12.5px;min-height:18px;margin-top:12px;}
 
 /* ---------- BUTTONS ---------- */
@@ -1468,7 +1469,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
       <div class="form-grid">
         <div class="field full">
           <label>Contraseña de acceso</label>
-          <input type="password" id="loginPass" autocomplete="off">
+          <input type="text" id="loginPass" class="pin-input" name="vx-pin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
         </div>
       </div>
       <div class="login-error" id="loginError"></div>
@@ -1626,12 +1627,16 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     else flashSaveIndicator();
     renderAll();
   }
-  function setSyncStatus(kind){
+  function setSyncStatus(kind, detail){
     const el = document.getElementById("saveIndicator");
     el.classList.remove("saving","offline");
     if(kind === "saving"){ el.textContent = "Guardando en la nube…"; el.classList.add("saving"); }
     else if(kind === "offline"){ el.textContent = "Sin conexión · se sincronizará"; el.classList.add("offline"); }
-    else if(kind === "error"){ el.textContent = "Error al guardar · recarga la página"; el.classList.add("offline"); }
+    else if(kind === "error"){
+      el.textContent = "Error: " + (detail || "recarga la página");
+      el.classList.add("offline");
+      if(detail) showToast("Error de sincronización: " + detail);
+    }
     else if(kind === "local"){ el.textContent = "Modo local (sin Firebase)"; el.classList.add("offline"); }
     else { el.textContent = "☁ Sincronizado"; }
   }
@@ -5255,6 +5260,10 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     err.textContent = "";
     if(cloud.auth) cloud.auth.signIn(pass);
   }
+  // Si el navegador no sabe ocultar los dígitos con CSS, se usa un campo de contraseña normal
+  if(!(window.CSS && CSS.supports && CSS.supports("-webkit-text-security","disc"))){
+    document.getElementById("loginPass").type = "password";
+  }
   document.getElementById("btnLogin").addEventListener("click", doLogin);
   document.getElementById("loginPass").addEventListener("keydown", e=>{ if(e.key === "Enter") doLogin(); });
   document.getElementById("btnLogout").addEventListener("click", ()=>{
@@ -5334,6 +5343,7 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
   const remote = { pedidos:new Map(), papelera:new Map() };   // id -> JSON estable del último estado conocido en la nube
   let unsubs = [];
   let started = false;
+  let connTimer = null;
 
   const clean = o => JSON.parse(JSON.stringify(o));           // quita undefined (Firestore no lo admite)
   const stable = v => Array.isArray(v) ? "[" + v.map(stable).join(",") + "]"
@@ -5355,6 +5365,9 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
       if(!seen.has(id)){ ops.push(["delete", id]); remote[kind].delete(id); }
     }
     if(!ops.length){ App.setStatus("ok"); return; }
+    const slow = setTimeout(() => {
+      if(navigator.onLine) App.setStatus("error", "Firebase no responde (¿red o firewall bloqueando?)");
+    }, 15000);
     try{
       for(let i = 0; i < ops.length; i += 400){            // Firestore admite 500 operaciones por lote
         const batch = writeBatch(db);
@@ -5366,13 +5379,15 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
     }catch(e){
       console.error("Error guardando en Firestore", e);
       ops.forEach(([t, id]) => { if(t === "set") remote[kind].delete(id); });   // se reintentará en el próximo guardado
-      App.setStatus("error");
+      App.setStatus("error", e.code || e.message);
+    }finally{
+      clearTimeout(slow);
     }
   }
 
   function startListening(){
     const first = { pedidos:null, papelera:null };
-    const onErr = e => { console.error("Firestore:", e); App.setStatus("error"); };
+    const onErr = e => { console.error("Firestore:", e); App.setStatus("error", e.code || e.message); };
     const handler = kind => snap => {
       const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
       remember(kind, list);                                  // se anota ANTES de que la app normalice los datos
@@ -5421,9 +5436,13 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
       App.attachSync({
         syncPedidos:  l => sync("pedidos", l),
         syncPapelera: l => sync("papelera", l),
-        syncSettings: s => setDoc(docS, clean(s)).catch(e => { console.error(e); App.setStatus("error"); })
+        syncSettings: s => setDoc(docS, clean(s)).catch(e => { console.error(e); App.setStatus("error", e.code || e.message); })
       });
       startListening();
+      clearTimeout(connTimer);
+      connTimer = setTimeout(() => {
+        if(!started) App.setStatus("error", "Firestore no responde: ¿base de datos creada y reglas publicadas?");
+      }, 12000);
     } else {
       App.attachSync(null);
       App.setStatus("offline");
