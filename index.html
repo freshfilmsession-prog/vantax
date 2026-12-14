@@ -92,7 +92,6 @@ body{
 .save-indicator.saving::before{background:var(--amber);box-shadow:0 0 0 3px var(--amber-dim);}
 .save-indicator.offline{color:var(--red);}
 .save-indicator.offline::before{background:var(--red);box-shadow:0 0 0 3px var(--red-dim);}
-.pin-input{-webkit-text-security:disc;text-security:disc;}
 .login-error{color:var(--red);font-size:12.5px;min-height:18px;margin-top:12px;}
 
 /* ---------- BUTTONS ---------- */
@@ -319,7 +318,10 @@ tbody tr:hover{background:rgba(255,255,255,.02);}
 .badge-pallets{background:var(--blue-dim);color:#bcd4ff;}
 .badge-bultos{background:#3d2c58;color:#d9c4ff;}
 .badge-consolidado{background:#2c4a2e;color:#b6e8ba;}
-.chip-sub-consolidado{display:block;font-size:11px;color:var(--ink-dim);margin-top:2px;font-weight:500;}
+.origenes h4{margin:4px 0 8px;font-size:14px;color:var(--ink);}
+.origen{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;font-size:13px;color:var(--ink);line-height:1.5;overflow-wrap:anywhere;}
+.origen-total{font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px;}
+.chip-sub-consolidado{background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;font-family:inherit;display:block;font-size:11px;color:var(--ink-dim);margin-top:2px;font-weight:500;}
 .consolidar-lista{display:flex;flex-direction:column;gap:6px;margin:10px 0 4px;}
 .consolidar-item{display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,.04);border-radius:8px;font-size:13px;}
 .consolidar-item .ci-albaran{font-weight:700;min-width:70px;}
@@ -1469,7 +1471,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
       <div class="form-grid">
         <div class="field full">
           <label>Contraseña de acceso</label>
-          <input type="text" id="loginPass" class="pin-input" name="vx-pin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <input type="password" id="loginPass" autocomplete="off">
         </div>
       </div>
       <div class="login-error" id="loginError"></div>
@@ -1627,16 +1629,12 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     else flashSaveIndicator();
     renderAll();
   }
-  function setSyncStatus(kind, detail){
+  function setSyncStatus(kind){
     const el = document.getElementById("saveIndicator");
     el.classList.remove("saving","offline");
     if(kind === "saving"){ el.textContent = "Guardando en la nube…"; el.classList.add("saving"); }
     else if(kind === "offline"){ el.textContent = "Sin conexión · se sincronizará"; el.classList.add("offline"); }
-    else if(kind === "error"){
-      el.textContent = "Error: " + (detail || "recarga la página");
-      el.classList.add("offline");
-      if(detail) showToast("Error de sincronización: " + detail);
-    }
+    else if(kind === "error"){ el.textContent = "Error al guardar · recarga la página"; el.classList.add("offline"); }
     else if(kind === "local"){ el.textContent = "Modo local (sin Firebase)"; el.classList.add("offline"); }
     else { el.textContent = "☁ Sincronizado"; }
   }
@@ -1941,7 +1939,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
   /* ---------------------------------------------------------
      CSV: EXPORTAR / IMPORTAR
   --------------------------------------------------------- */
-  const CSV_COLUMNS = ["id","albaran","numeroPO","fechaCreacion","tipo","cantidad","medidas","peso","destino","ubicacion","observaciones","fechaCarga","quienRetira","estado","reportado","fechaReportado","prioridad","fechaPreparado","creadoEn","actualizadoEn"];
+  const CSV_COLUMNS = ["id","albaran","numeroPO","fechaCreacion","tipo","cantidad","medidas","peso","destino","ubicacion","observaciones","fechaCarga","quienRetira","estado","reportado","fechaReportado","prioridad","fechaPreparado","creadoEn","actualizadoEn","esConsolidado","consolidaDe","consolidadoEn","consolidadoEnAlbaran"];
 
   function csvFileName(prefix){
     const d = new Date();
@@ -1960,7 +1958,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
   function toCSV(list){
     const lines = [CSV_COLUMNS.join(",")];
     list.forEach(p=>{
-      lines.push(CSV_COLUMNS.map(c=>csvEscape(p[c])).join(","));
+      lines.push(CSV_COLUMNS.map(c=>csvEscape(c === "consolidaDe" && p[c] ? JSON.stringify(p[c]) : p[c])).join(","));
     });
     return lines.join("\n");
   }
@@ -2041,6 +2039,13 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
           actualizadoEn: row[idx.actualizadoEn] || new Date().toISOString()
         };
         if(!rec.albaran) continue;
+        if(row[idx.esConsolidado] === "true" && row[idx.consolidaDe]){
+          try{ rec.consolidaDe = JSON.parse(row[idx.consolidaDe]); rec.esConsolidado = true; }catch(e){}
+        }
+        if(row[idx.consolidadoEn]){
+          rec.consolidadoEn = row[idx.consolidadoEn];
+          rec.consolidadoEnAlbaran = row[idx.consolidadoEnAlbaran] || "";
+        }
         Object.keys(rec).forEach(k=>{ if(rec[k] === undefined) delete rec[k]; });
         const existingIndex = pedidos.findIndex(p => p.id === rec.id);
         if(existingIndex >= 0){
@@ -2285,7 +2290,45 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
   function consolidadoSubHtml(p){
     if(!p.esConsolidado || !Array.isArray(p.consolidaDe) || !p.consolidaDe.length) return "";
     const nums = p.consolidaDe.map(c=>escapeHtml(c.albaran)).join(", ");
-    return `<span class="chip-sub-consolidado" title="Pedido consolidado">🔗 Incluye: ${nums}</span>`;
+    return `<button type="button" class="chip-sub-consolidado" data-action="open-panel" data-id="${p.id}" title="Ver medidas y pesos iniciales">🔗 Incluye: ${nums}</button>`;
+  }
+
+  // Referencia automática: 725+773+778 (ordenada de menor a mayor)
+  function referenciaConsolidado(list){
+    return list.map(p=>String(p.albaran).trim())
+      .sort((a,b)=>a.localeCompare(b, "es", {numeric:true}))
+      .join("+");
+  }
+  // Datos iniciales de cada pedido. En consolidaciones antiguas se recuperan del pedido original.
+  function getOrigenesConsolidado(p){
+    if(!p.esConsolidado || !Array.isArray(p.consolidaDe)) return [];
+    return p.consolidaDe.map(c=>{
+      const orig = pedidos.find(x=>x.id===c.id) || papelera.find(x=>x.id===c.id) || {};
+      return Object.assign({}, orig, c);
+    });
+  }
+  function pesoTotal(p){
+    const arr = Array.isArray(p.peso) ? p.peso : [p.peso];
+    return Math.round(arr.reduce((s,w)=>s+(Number(w)||0),0)*10)/10;
+  }
+  function origenesHtml(p){
+    const list = getOrigenesConsolidado(p);
+    if(!list.length) return "";
+    const total = Math.round(list.reduce((s,o)=>s+pesoTotal(o),0)*10)/10;
+    return `
+      <div class="origenes">
+        <h4>Contenido inicial</h4>
+        ${list.map(o=>`
+          <div class="origen">
+            <strong>${escapeHtml(o.albaran)}</strong> · ${escapeHtml(String(o.cantidad))} ${escapeHtml(o.tipo||"")}
+            ${o.numeroPO ? `<div>PO: ${escapeHtml(o.numeroPO)}</div>` : ""}
+            ${o.destino ? `<div>Destino: ${escapeHtml(o.destino)}</div>` : ""}
+            <div>Medidas: ${escapeHtml(formatMedidasCell(o))}</div>
+            <div>Peso: ${escapeHtml(formatPesoCell(o))}</div>
+            ${o.observaciones ? `<div>Obs.: ${escapeHtml(o.observaciones)}</div>` : ""}
+          </div>`).join("")}
+        <div class="origen-total">Peso inicial total: ${total} kg · Peso consolidado: ${pesoTotal(p)} kg</div>
+      </div>`;
   }
   function formatMedidasCell(p){
     const arr = Array.isArray(p.medidas) ? p.medidas.filter(m=>m) : (p.medidas ? [p.medidas] : []);
@@ -3824,7 +3867,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
         ${buildEtiquetaTopHTML()}
         <div class="etiqueta-mid">
           <div class="etiqueta-so-label">Nº EXPEDICIÓN</div>
-          <div class="etiqueta-so">${escapeHtml(d.so)}</div>
+          <div class="etiqueta-so" style="font-size:${Math.max(14, Math.min(42, Math.floor(380/String(d.so).length)))}pt;">${escapeHtml(d.so)}</div>
           <div class="etiqueta-po" style="font-size:11pt; font-weight:600; color:#333; letter-spacing:1px;">PO: ${escapeHtml(d.numeroPO)}</div>
           <div class="etiqueta-ubicacion" style="font-size:10pt; font-weight:600; color:#555; letter-spacing:.5px;">Ubicación: ${escapeHtml(d.ubicacion)}</div>
           <div class="etiqueta-tipo">${d.tipoLabel}</div>
@@ -4043,6 +4086,8 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
       ` : ""}
     `;
     
+    bodyHtml += origenesHtml(p);
+
     // Construir botones de acciones
     let actionsHtml = `
       <button class="btn btn-primary" data-panel-action="etiqueta" data-id="${p.id}">🏷️ Imprimir etiqueta</button>
@@ -4180,6 +4225,8 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     doc.text("Nº EXPEDICIÓN", W/2, y, { align:"center" });
     y += 12;
     doc.setFont("helvetica","bold"); doc.setFontSize(28);
+    const anchoSo = doc.getTextWidth(String(d.so));
+    if(anchoSo > W - 2*marginX) doc.setFontSize(28 * (W - 2*marginX) / anchoSo);
     doc.text(String(d.so), W/2, y, { align:"center" });
     y += 7;
     doc.setFont("helvetica","bold"); doc.setFontSize(10);
@@ -4280,7 +4327,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     lines.push(`^FO560,40^A0N,32,32^FDEXPEDICION^FS`);
     lines.push(`^FO40,90^GB720,4,4^FS`);
     lines.push(`^FO40,120^A0N,26,26^FDNo EXPEDICION^FS`);
-    lines.push(`^FO40,155^A0N,120,120^FD${zplEscape(d.so)}^FS`);
+    lines.push(`^FO40,155^A0N,120,${Math.min(120, Math.floor(1300/String(d.so).length))}^FD${zplEscape(d.so)}^FS`);
     lines.push(`^FO40,300^A0N,36,36^FD${zplEscape(d.tipoLabel)}^FS`);
     let y = 350;
     if(d.destino){
@@ -4297,7 +4344,7 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     lines.push(`^FO260,${boxY+35}^A0N,90,90^FD${zplEscape(d.bultoText)}^FS`);
     y = boxY + 150 + 30;
     if(d.showBarcode){
-      lines.push(`^BY3,2,80`);
+      lines.push(`^BY${String(d.barcodeValue).length > 12 ? 2 : 3},2,80`);
       lines.push(`^FO60,${y}^BCN,80,Y,N,N^FD${zplEscape(d.barcodeValue)}^FS`);
       y += 130;
     }
@@ -4451,15 +4498,15 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     document.getElementById("consolidarLista").innerHTML = list.map(p=>`
       <div class="consolidar-item">
         <span class="ci-albaran">${escapeHtml(p.albaran)}</span>
-        <span class="ci-detalle">${p.cantidad} ${p.tipo}${p.destino ? " · " + escapeHtml(p.destino) : ""}</span>
+        <span class="ci-detalle">${p.cantidad} ${p.tipo}${p.destino ? " · " + escapeHtml(p.destino) : ""}<br>${escapeHtml(formatMedidasCell(p))} · ${escapeHtml(formatPesoCell(p))}</span>
       </div>
     `).join("");
     // El pedido con más cantidad se propone como base del consolidado (nº de expedición y destino)
     const base = [...list].sort((a,b)=>Number(b.cantidad)-Number(a.cantidad))[0];
-    document.getElementById("consAlbaran").value = base.albaran;
+    document.getElementById("consAlbaran").value = referenciaConsolidado(list);
     document.getElementById("consDestino").value = base.destino || "";
     document.getElementById("consCantidad").value = 1;
-    document.getElementById("consObservaciones").value = "";
+    document.getElementById("consObservaciones").value = "Consolidado " + referenciaConsolidado(list);
     setConsTipoUI(base.tipo || "pallets");
     renderConsBultosFields(1, [], []);
     openOverlay("overlayConsolidar");
@@ -4513,7 +4560,12 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
       fechaCarga:"", quienRetira:"", estado:"pendiente",
       reportado:false, fechaReportado:"",
       esConsolidado: true,
-      consolidaDe: origenes.map(p=>({ id:p.id, albaran:p.albaran, tipo:p.tipo, cantidad:p.cantidad })),
+      consolidaDe: origenes.map(p=>JSON.parse(JSON.stringify({
+        id:p.id, albaran:p.albaran, numeroPO:p.numeroPO||"", tipo:p.tipo, cantidad:p.cantidad,
+        medidas:p.medidas||[], peso:p.peso||[], destino:p.destino||"", ubicacion:p.ubicacion||"",
+        observaciones:p.observaciones||"", fechaCreacion:p.fechaCreacion||""
+      }))),
+      numeroPO: [...new Set(origenes.map(p=>p.numeroPO).filter(Boolean))].join(" + "),
       creadoEn: now, actualizadoEn: now, historial: []
     };
     logHistorial(nuevo, "Creado por consolidación", `Incluye pedidos: ${origenes.map(p=>p.albaran).join(", ")}`);
@@ -5260,10 +5312,6 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
     err.textContent = "";
     if(cloud.auth) cloud.auth.signIn(pass);
   }
-  // Si el navegador no sabe ocultar los dígitos con CSS, se usa un campo de contraseña normal
-  if(!(window.CSS && CSS.supports && CSS.supports("-webkit-text-security","disc"))){
-    document.getElementById("loginPass").type = "password";
-  }
   document.getElementById("btnLogin").addEventListener("click", doLogin);
   document.getElementById("loginPass").addEventListener("keydown", e=>{ if(e.key === "Enter") doLogin(); });
   document.getElementById("btnLogout").addEventListener("click", ()=>{
@@ -5303,12 +5351,12 @@ tr.row-flash{animation:rowFlash 1.6s ease-out;}
    Consola Firebase → Configuración del proyecto → Tus apps → Web
    ============================================================ */
 const firebaseConfig = {
-  apiKey: "AIzaSyDGlt7T74dd0WCxS2l28l6YK8YNaqFG5FM",
-  authDomain: "vantax-efd4e.firebaseapp.com",
-  projectId: "vantax-efd4e",
-  storageBucket: "vantax-efd4e.firebasestorage.app",
-  messagingSenderId: "596670182896",
-  appId: "1:596670182896:web:27d448e6c430866c4f5935"
+  apiKey: "PEGA_AQUI_TU_API_KEY",
+  authDomain: "TU_PROYECTO.firebaseapp.com",
+  projectId: "TU_PROYECTO",
+  storageBucket: "TU_PROYECTO.firebasestorage.app",
+  messagingSenderId: "000000000000",
+  appId: "1:000000000000:web:xxxxxxxxxxxxxxxx"
 };
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
@@ -5343,7 +5391,6 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
   const remote = { pedidos:new Map(), papelera:new Map() };   // id -> JSON estable del último estado conocido en la nube
   let unsubs = [];
   let started = false;
-  let connTimer = null;
 
   const clean = o => JSON.parse(JSON.stringify(o));           // quita undefined (Firestore no lo admite)
   const stable = v => Array.isArray(v) ? "[" + v.map(stable).join(",") + "]"
@@ -5365,9 +5412,6 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
       if(!seen.has(id)){ ops.push(["delete", id]); remote[kind].delete(id); }
     }
     if(!ops.length){ App.setStatus("ok"); return; }
-    const slow = setTimeout(() => {
-      if(navigator.onLine) App.setStatus("error", "Firebase no responde (¿red o firewall bloqueando?)");
-    }, 15000);
     try{
       for(let i = 0; i < ops.length; i += 400){            // Firestore admite 500 operaciones por lote
         const batch = writeBatch(db);
@@ -5379,15 +5423,13 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
     }catch(e){
       console.error("Error guardando en Firestore", e);
       ops.forEach(([t, id]) => { if(t === "set") remote[kind].delete(id); });   // se reintentará en el próximo guardado
-      App.setStatus("error", e.code || e.message);
-    }finally{
-      clearTimeout(slow);
+      App.setStatus("error");
     }
   }
 
   function startListening(){
     const first = { pedidos:null, papelera:null };
-    const onErr = e => { console.error("Firestore:", e); App.setStatus("error", e.code || e.message); };
+    const onErr = e => { console.error("Firestore:", e); App.setStatus("error"); };
     const handler = kind => snap => {
       const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
       remember(kind, list);                                  // se anota ANTES de que la app normalice los datos
@@ -5436,13 +5478,9 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
       App.attachSync({
         syncPedidos:  l => sync("pedidos", l),
         syncPapelera: l => sync("papelera", l),
-        syncSettings: s => setDoc(docS, clean(s)).catch(e => { console.error(e); App.setStatus("error", e.code || e.message); })
+        syncSettings: s => setDoc(docS, clean(s)).catch(e => { console.error(e); App.setStatus("error"); })
       });
       startListening();
-      clearTimeout(connTimer);
-      connTimer = setTimeout(() => {
-        if(!started) App.setStatus("error", "Firestore no responde: ¿base de datos creada y reglas publicadas?");
-      }, 12000);
     } else {
       App.attachSync(null);
       App.setStatus("offline");
@@ -5456,3 +5494,4 @@ if(firebaseConfig.apiKey.startsWith("PEGA_")){
 </script>
 </body>
 </html>
+
